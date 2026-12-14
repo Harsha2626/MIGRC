@@ -32,6 +32,8 @@ def run_daily_jobs_for_org(org):
         notifs = ensure_notifications_for_today()
         from app.services.integration_scans import run_scans_for_org
         run_scans_for_org(org)
+        from app.services.vendor_risk import refresh_all
+        refresh_all(org.id)
     finally:
         g.current_org = None
     return snaps, notifs

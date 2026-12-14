@@ -38,6 +38,9 @@ class Config:
     # Email notifications are opt-in and off by default — set MAIL_ENABLED=true once
     # MAIL_SERVER/USERNAME/PASSWORD are configured for a real SMTP account.
     MAIL_ENABLED = os.environ.get('MAIL_ENABLED', 'false').lower() == 'true'
+    # Public origin for vendor-portal links (e.g. https://grc.example.com). Without it links are never emailed:
+    # a spoofed Host/X-Forwarded-Host could otherwise point the vendor's emailed token at an attacker.
+    BASE_URL = os.environ.get('BASE_URL')
     MAIL_SERVER = os.environ.get('MAIL_SERVER', 'smtp.gmail.com')
     MAIL_PORT = int(os.environ.get('MAIL_PORT', 587))
     MAIL_USE_TLS = os.environ.get('MAIL_USE_TLS', 'true').lower() == 'true'

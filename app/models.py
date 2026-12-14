@@ -529,6 +529,9 @@ class Risk(db.Model):
     residual_likelihood = db.Column(db.String(20), nullable=True)
     residual_impact = db.Column(db.String(20), nullable=True)
     residual_score = db.Column(db.Integer, nullable=True)
+    last_reviewed = db.Column(db.String(20))
+    next_review = db.Column(db.String(20))
+    review_cycle_days = db.Column(db.Integer, default=90)
     created = db.Column(db.String(20))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -943,6 +946,9 @@ class Vendor(db.Model):
     contact_email = db.Column(db.String(120))
     last_assessment = db.Column(db.String(20))
     next_assessment = db.Column(db.String(20))
+    criticality = db.Column(db.String(20), default='Medium')  # Low, Medium, High, Critical
+    risk_score = db.Column(db.Integer)  # 0-100, higher = riskier; set by services/vendor_risk.py
+    risk_tier = db.Column(db.String(20))  # Low, Medium, High, Critical
     compliance = db.Column(db.JSON, default=list)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -960,6 +966,7 @@ class Vendor(db.Model):
             'contact_name': self.contact_name,
             'contact_email': self.contact_email,
             'compliance': self.compliance or [],
+            'criticality': self.criticality or 'Medium',
         }
 
 
@@ -992,6 +999,13 @@ class VendorAssessment(db.Model):
     reviewer_notes = db.Column(db.Text)
     sent_date = db.Column(db.String(20))
     completed_date = db.Column(db.String(20))
+    # Vendor-facing access: stored as sha256 hex of the emailed token, never the raw token.
+    token_hash = db.Column(db.String(64), unique=True, index=True)
+    token_expires_at = db.Column(db.DateTime)
+    sent_to_email = db.Column(db.String(120))
+    attested_by = db.Column(db.String(100))
+    attested_title = db.Column(db.String(100))
+    attested_at = db.Column(db.DateTime)
 
     template = db.relationship('QuestionnaireTemplate')
     responses = db.relationship('VendorAssessmentResponse', backref='assessment', lazy='dynamic', cascade='all, delete-orphan')

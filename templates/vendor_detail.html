@@ -91,7 +91,7 @@
                     <table class="table-sortable">
                         <thead><tr>
                             <th data-sort="text">Questionnaire</th><th data-sort="text">Status</th><th data-sort="text">Verdict</th>
-                            <th data-sort="text">Sent</th><th data-sort="text">Completed</th><th class="actions"><span class="sr-only">Actions</span></th>
+                            <th data-sort="text">Sent</th><th data-sort="text">Completed</th><th>Vendor link</th><th class="actions"><span class="sr-only">Actions</span></th>
                         </tr></thead>
                         <tbody>
                             {% for a in assessments %}
@@ -110,8 +110,18 @@
                                 </td>
                                 <td>{{ a.sent_date or '—' }}</td>
                                 <td>{{ a.completed_date or '—' }}</td>
+                                <td>
+                                    {% if a.attested_at %}Attested by {{ a.attested_by }}, {{ a.attested_title }} ({{ a.attested_at.strftime('%Y-%m-%d') }})
+                                    {% elif a.token_hash %}{% if a.token_expires_at and a.token_expires_at < now_utc %}Expired{% else %}Active, expires {{ a.token_expires_at.strftime('%Y-%m-%d') }}{% endif %}{% if a.sent_to_email %} &middot; {{ a.sent_to_email }}{% endif %}
+                                    {% else %}<span class="text-muted">&mdash;</span>{% endif %}
+                                </td>
                                 <td class="actions">
                                     <div class="row-actions">
+                                        {% if a.token_hash and not a.attested_at and a.status != 'Completed' %}{% if current_user.can_write %}
+                                        <form method="POST" action="{{ url_for('vendors.resend_assessment', vendor_id=vendor.id, assessment_id=a.id) }}" class="inline-form">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <button type="submit" class="btn btn-sm btn-secondary btn-icon" title="Resend link (invalidates the old one)" aria-label="Resend link for {{ a.template.name }}"><i class="fas fa-rotate" aria-hidden="true"></i></button>
+                                        </form>{% endif %}{% endif %}
                                         <a href="{{ url_for('vendors.assessment_detail', vendor_id=vendor.id, assessment_id=a.id) }}" class="btn btn-sm btn-secondary btn-icon" title="Open assessment" aria-label="Open assessment {{ a.template.name }}"><i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
                                     </div>
                                 </td>

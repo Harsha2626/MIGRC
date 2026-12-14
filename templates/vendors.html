@@ -65,6 +65,7 @@
                         <th data-sort="text">Vendor</th>
                         <th data-sort="text">Category</th>
                         <th data-sort="text">Status</th>
+                        <th data-sort="text">Risk</th>
                         <th>Compliance</th>
                         <th data-sort="text">Last assessment</th>
                         <th class="actions"><span class="sr-only">Actions</span></th>
@@ -79,6 +80,14 @@
                             {% if v.status == 'Approved' %}<span class="pill pill-approved"><i class="fas fa-check" aria-hidden="true"></i>{{ v.status }}</span>
                             {% elif v.status == 'In Progress' %}<span class="pill pill-in-progress"><i class="fas fa-spinner" aria-hidden="true"></i>{{ v.status }}</span>
                             {% else %}<span class="pill pill-pending"><i class="fas fa-clock" aria-hidden="true"></i>{{ v.status }}</span>{% endif %}
+                        </td>
+                        <td data-value="{{ v.risk_score if v.risk_score is not none else -1 }}">
+                            {% if v.risk_tier == 'Critical' %}<span class="pill pill-critical">Critical</span>
+                            {% elif v.risk_tier == 'High' %}<span class="pill pill-failing">High</span>
+                            {% elif v.risk_tier == 'Medium' %}<span class="pill pill-warning">Medium</span>
+                            {% elif v.risk_tier == 'Low' %}<span class="pill pill-passing">Low</span>
+                            {% else %}<span class="pill pill-not-assessed">Not scored</span>{% endif %}
+                            {% if v.risk_score is not none %}<div class="cell-sub">{{ v.risk_score }}/100</div>{% endif %}
                         </td>
                         <td>
                             <div class="cert-list">
@@ -178,6 +187,12 @@ function vendorFormFields(v) {
                     ${VENDOR_STATUSES.map(s => `<option ${s === (v.status || 'Pending') ? 'selected' : ''}>${s}</option>`).join('')}
                 </select>
             </div>
+        </div>
+        <div class="form-group">
+            <label for="vf-crit">Criticality to the business</label>
+            <select id="vf-crit" name="criticality" class="form-control">
+                ${['Low', 'Medium', 'High', 'Critical'].map(c => `<option ${c === (v.criticality || 'Medium') ? 'selected' : ''}>${c}</option>`).join('')}
+            </select>
         </div>
         <div class="form-group">
             <label for="vf-website">Vendor URL</label>

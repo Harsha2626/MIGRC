@@ -101,6 +101,7 @@ def create_app():
     from app.routes.policies import policies_bp
     from app.routes.audits import audits_bp
     from app.routes.vendors import vendors_bp
+    from app.routes.vendor_portal import vendor_portal_bp
     from app.routes.assets import assets_bp
     from app.routes.people import people_bp
     from app.routes.notifications import notifications_bp
@@ -118,6 +119,7 @@ def create_app():
     app.register_blueprint(policies_bp)
     app.register_blueprint(audits_bp)
     app.register_blueprint(vendors_bp)
+    app.register_blueprint(vendor_portal_bp)
     app.register_blueprint(assets_bp)
     app.register_blueprint(people_bp)
     app.register_blueprint(notifications_bp)

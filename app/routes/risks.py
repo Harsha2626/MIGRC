@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, g
 from flask_login import login_required, current_user
 from app.models import db, Risk, RiskTreatment, TreatmentMilestone, Control, Framework
@@ -131,6 +131,8 @@ def add_risk():
         status='Open',
         treatment=request.form.get('treatment', 'Mitigate'),
         created=datetime.utcnow().strftime('%Y-%m-%d'),
+        review_cycle_days=90,
+        next_review=(date.today() + timedelta(days=90)).strftime('%Y-%m-%d'),
     )
     db.session.add(risk)
     log_activity('created', 'Risk', title)
@@ -173,6 +175,28 @@ def edit_risk(risk_id):
     notify_risk_escalated(risk)
     flash(f'Risk "{title}" updated.', 'success')
     return redirect(url_for('risks.risks'))
+
+
+@risks_bp.route('/risks/<int:risk_id>/reassess', methods=['POST'])
+@login_required
+@require_permission('write')
+def reassess_risk(risk_id):
+    risk = Risk.query.filter_by(id=risk_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
+    try:
+        cycle = int(request.form.get('review_cycle_days') or risk.review_cycle_days or 90)
+    except ValueError:
+        cycle = 0
+    if not 7 <= cycle <= 730:
+        flash('Review cycle must be between 7 and 730 days.', 'error')
+        return redirect(url_for('risks.risk_detail', risk_id=risk.id))
+    today = date.today()
+    risk.review_cycle_days = cycle
+    risk.last_reviewed = today.strftime('%Y-%m-%d')
+    risk.next_review = (today + timedelta(days=cycle)).strftime('%Y-%m-%d')
+    log_activity('reassessed', 'Risk', risk.title)
+    db.session.commit()
+    flash(f'Risk reassessed. Next review {risk.next_review}.', 'success')
+    return redirect(url_for('risks.risk_detail', risk_id=risk.id))
 
 
 @risks_bp.route('/risks/<int:risk_id>/delete', methods=['POST'])

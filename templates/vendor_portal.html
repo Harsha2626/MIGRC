@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <title>Security questionnaire</title>
+    <meta name="color-scheme" content="light dark">
+    <script>(function(){try{var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <style>
+        body { display: block; background: var(--bg-primary); }
+        .vp { max-width: 760px; margin: 0 auto; padding: var(--space-8) var(--space-4); }
+        .vp-card { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: var(--radius-lg); padding: var(--space-6); box-shadow: var(--shadow-sm); margin-bottom: var(--space-4); }
+        .vp-brand { display: flex; align-items: center; gap: var(--space-2); font-weight: 700; margin-bottom: var(--space-6); color: var(--text-primary); }
+        .vp textarea.form-control { min-height: 96px; resize: vertical; }
+        .vp-check { display: flex; gap: var(--space-2); align-items: flex-start; margin-bottom: var(--space-4); }
+    </style>
+</head>
+<body>
+<main class="vp" id="main">
+    <div class="vp-brand"><i class="fas fa-shield-halved" aria-hidden="true"></i> MIGRC</div>
+
+    {% if state == 'invalid' %}
+    <div class="vp-card">
+        <h1>Link not available</h1>
+        <p>This link is invalid, has expired, or has already been used. If you still need to complete a questionnaire, please ask the sender for a new link.</p>
+    </div>
+
+    {% elif state == 'submitted' %}
+    <div class="vp-card" role="status">
+        <h1><i class="fas fa-circle-check" aria-hidden="true"></i> Thank you</h1>
+        <p>Your responses and attestation have been submitted. You can close this page.</p>
+    </div>
+
+    {% else %}
+    <div class="vp-card">
+        <h1>{{ a.template.name }}</h1>
+        {% if a.template.description %}<p>{{ a.template.description }}</p>{% endif %}
+        <p class="text-muted">You can save your progress and return with the same link. Submitting is final.</p>
+    </div>
+
+    {% if saved %}<div class="flash-message flash-success" role="status"><i class="fas fa-circle-check" aria-hidden="true"></i><span>Progress saved.</span></div>{% endif %}
+    {% if errors %}<div class="flash-message flash-error" role="alert"><i class="fas fa-circle-exclamation" aria-hidden="true"></i><span>{{ errors[0] }}</span></div>{% endif %}
+
+    <form method="POST" action="{{ url_for('vendor_portal.portal', token=request.view_args.token) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="vp-card">
+            {% for q in questions %}
+            <div class="form-group">
+                <label for="question_{{ q.id }}">{{ loop.index }}. {{ q.question_text }}</label>
+                <textarea id="question_{{ q.id }}" name="question_{{ q.id }}" class="form-control" maxlength="5000">{{ existing.get(q.id, '') }}</textarea>
+            </div>
+            {% endfor %}
+        </div>
+
+        <fieldset class="vp-card">
+            <legend><h2>Attestation</h2></legend>
+            <div class="vp-check">
+                <input type="checkbox" id="attest" name="attest" value="1" {% if form.attest %}checked{% endif %}>
+                <label for="attest">I confirm that the answers above are accurate and complete to the best of my knowledge, and that I am authorised to respond on behalf of my organisation.</label>
+            </div>
+            <div class="form-group">
+                <label for="attested_by">Full name</label>
+                <input type="text" id="attested_by" name="attested_by" class="form-control" maxlength="100" autocomplete="name" value="{{ form.attested_by or '' }}">
+            </div>
+            <div class="form-group">
+                <label for="attested_title">Job title</label>
+                <input type="text" id="attested_title" name="attested_title" class="form-control" maxlength="100" autocomplete="organization-title" value="{{ form.attested_title or '' }}">
+            </div>
+        </fieldset>
+
+        <div style="display:flex; gap: var(--space-2); justify-content: flex-end;">
+            <button type="submit" name="action" value="save" class="btn btn-secondary">Save progress</button>
+            <button type="submit" name="action" value="submit" class="btn btn-primary"><i class="fas fa-paper-plane" aria-hidden="true"></i> Submit and attest</button>
+        </div>
+    </form>
+    {% endif %}
+</main>
+</body>
+</html>

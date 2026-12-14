@@ -1,4 +1,5 @@
 import os
+import secrets
 from datetime import datetime, timedelta
 from flask import Blueprint, render_template, request, redirect, url_for, flash, current_app, g, jsonify
 from flask_login import login_required, current_user
@@ -9,16 +10,27 @@ from app.models import (
 )
 from app.services.activity import log_activity
 from app.services.csv_export import csv_response
+from app.routes.vendor_portal import hash_token
 from app.utils import allowed_file, require_permission
 
 vendors_bp = Blueprint('vendors', __name__)
 
+PORTAL_LINK_DAYS = 30
 VENDOR_STATUSES = ['Pending', 'In Progress', 'Approved']
 
 
 def _next_assessment_date(from_date=None):
     from_date = from_date or datetime.utcnow().date()
     return (from_date + timedelta(days=VENDOR_REASSESSMENT_DAYS)).strftime('%Y-%m-%d')
+
+
+from app.services.vendor_risk import refresh_vendor_risk
+
+CRITICALITIES = ('Low', 'Medium', 'High', 'Critical')
+
+
+def _criticality(value, default='Medium'):
+    return value if value in CRITICALITIES else default
 
 
 @vendors_bp.route('/vendors')
@@ -61,9 +73,11 @@ def add_vendor():
         last_assessment=today.strftime('%Y-%m-%d'),
         next_assessment=_next_assessment_date(today),
         compliance=request.form.getlist('compliance'),
+        criticality=_criticality(request.form.get('criticality')),
         organization_id=g.current_org.id,
     )
     db.session.add(vendor)
+    refresh_vendor_risk(vendor)
     log_activity('created', 'Vendor', name)
     db.session.commit()
 
@@ -82,7 +96,8 @@ def vendor_detail(vendor_id):
     ).order_by(QuestionnaireTemplate.name).all()
 
     return render_template('vendor_detail.html', page='vendors',
-        vendor=vendor, assessments=assessments, documents=documents, templates=templates)
+        vendor=vendor, assessments=assessments, documents=documents, templates=templates,
+        now_utc=datetime.utcnow())
 
 
 @vendors_bp.route('/vendors/<int:vendor_id>/edit', methods=['POST'])
@@ -107,6 +122,8 @@ def edit_vendor(vendor_id):
     vendor.contact_name = request.form.get('contact_name', vendor.contact_name)
     vendor.contact_email = request.form.get('contact_email', vendor.contact_email)
     vendor.compliance = request.form.getlist('compliance') or vendor.compliance
+    vendor.criticality = _criticality(request.form.get('criticality'), vendor.criticality)
+    refresh_vendor_risk(vendor)
 
     log_activity('updated', 'Vendor', name)
     db.session.commit()
@@ -213,14 +230,59 @@ def send_assessment(vendor_id):
         flash('Please select a questionnaire template.', 'error')
         return redirect(url_for('vendors.vendor_detail', vendor_id=vendor_id))
 
+    if not vendor.contact_email:
+        flash(f'{vendor.name} has no contact email. Add one before sending an assessment.', 'error')
+        return redirect(url_for('vendors.vendor_detail', vendor_id=vendor_id))
+
     assessment = VendorAssessment(
         vendor_id=vendor.id, template_id=template.id, status='Sent',
         sent_date=datetime.utcnow().strftime('%Y-%m-%d'),
     )
     db.session.add(assessment)
     log_activity('created', 'Vendor', vendor.name, f'{current_user.name} sent "{template.name}" assessment to {vendor.name}')
+    db.session.flush()  # loads assessment.template, which the email body needs
+    _issue_link(vendor, assessment)
     db.session.commit()
-    flash(f'Assessment sent to {vendor.name}.', 'success')
+    return redirect(url_for('vendors.vendor_detail', vendor_id=vendor_id))
+
+
+def _issue_link(vendor, assessment):
+    """Rotate the portal token (old link dies), email it, flash the link if email can't be sent."""
+    token = secrets.token_urlsafe(32)
+    assessment.token_hash = hash_token(token)
+    assessment.token_expires_at = datetime.utcnow() + timedelta(days=PORTAL_LINK_DAYS)
+    assessment.sent_to_email = vendor.contact_email
+    link = f"{(current_app.config.get('BASE_URL') or request.url_root).rstrip('/')}/vendor-portal/{token}"
+    sent = False
+    if current_app.config.get('MAIL_ENABLED') and current_app.config.get('BASE_URL'):
+        from app.services.mail import send_vendor_email
+        try:
+            send_vendor_email(vendor.contact_email, f'Security questionnaire: {assessment.template.name}',
+                f'Please complete the "{assessment.template.name}" security questionnaire using this secure link:\n\n{link}\n\n'
+                f'The link expires in {PORTAL_LINK_DAYS} days and can be used until you submit your attestation.')
+            sent = True
+        except Exception:
+            current_app.logger.exception('Failed to email vendor assessment link for vendor %s', vendor.id)
+    if sent:
+        flash(f'Assessment link emailed to {vendor.contact_email}.', 'success')
+    else:
+        flash(f'Email not sent. Share this link with {vendor.contact_email} manually (shown once): {link}', 'warning')
+
+
+@vendors_bp.route('/vendors/<int:vendor_id>/assessments/<int:assessment_id>/resend', methods=['POST'])
+@login_required
+@require_permission('write')
+def resend_assessment(vendor_id, assessment_id):
+    vendor = Vendor.query.filter_by(id=vendor_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
+    assessment = vendor.assessments.filter_by(id=assessment_id).first_or_404()
+    if assessment.attested_at or assessment.status == 'Completed':
+        flash('This assessment is already completed.', 'error')
+    elif not vendor.contact_email:
+        flash(f'{vendor.name} has no contact email.', 'error')
+    else:
+        _issue_link(vendor, assessment)
+        log_activity('updated', 'Vendor', vendor.name, f'{current_user.name} re-sent the assessment link to {vendor.name}')
+        db.session.commit()
     return redirect(url_for('vendors.vendor_detail', vendor_id=vendor_id))
 
 
@@ -296,6 +358,7 @@ def respond_assessment(vendor_id, assessment_id):
         assessment.status = 'In Progress'
         log_activity('updated', 'Vendor', vendor.name, f'{current_user.name} saved progress on {vendor.name}\'s assessment')
 
+    refresh_vendor_risk(vendor)
     db.session.commit()
     flash('Assessment saved.' if not complete else f'Assessment completed with verdict: {verdict}.', 'success')
     return redirect(url_for('vendors.vendor_detail', vendor_id=vendor_id))

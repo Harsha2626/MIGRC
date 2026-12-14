@@ -20,6 +20,13 @@
         <div class="page-eyebrow">{{ risk.category }}</div>
         <h1>{{ risk.title }}</h1>
         <p>Owner: {{ risk.owner or '—' }} &middot; <a href="/risks">Edit core fields on Risk Register</a></p>
+        <form method="post" action="/risks/{{ risk.id }}/reassess" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <span class="text-sm text-muted">Last reassessed: {{ risk.last_reviewed or 'never' }} &middot; Next: {{ risk.next_review or 'not scheduled' }}</span>
+            <label for="rv-cycle" class="sr-only">Review cycle (days)</label>
+            <input type="number" id="rv-cycle" name="review_cycle_days" min="7" max="730" value="{{ risk.review_cycle_days or 90 }}" class="form-control" style="width:5rem;display:inline-block">
+            <button type="submit" class="btn btn-secondary btn-sm">Mark reassessed</button>
+        </form>
     </div>
     <div class="page-actions">
         {% if risk.status == 'Open' %}<span class="pill pill-danger"><i class="fas fa-circle-exclamation" aria-hidden="true"></i>{{ risk.status }}</span>

@@ -1,6 +1,6 @@
 from datetime import date, datetime, timedelta
 from flask import current_app, g
-from app.models import db, User, Notification, Policy, Vendor, Audit, OrganizationMembership
+from app.models import db, User, Notification, Policy, Vendor, Audit, OrganizationMembership, Risk
 
 TYPE_ICONS = {
     'deadline_approaching': 'fa-clock',
@@ -152,6 +152,18 @@ def ensure_notifications_for_today():
                 link=f'/vendors/{vendor.id}',
                 dedupe_key=f'vendor_assessment_overdue:{vendor.id}:{d}',
             )
+
+    for risk in Risk.query.filter_by(organization_id=org_id).all():
+        d = parse_date_safe(risk.next_review)
+        if not d or d > horizon:
+            continue
+        overdue = d < today
+        notify(
+            'deadline_approaching', f'Risk reassessment {"overdue" if overdue else "due"}: {risk.title}',
+            f'"{risk.title}" {"was due" if overdue else "is due"} for reassessment on {d.strftime("%d %b %Y")}.',
+            link=f'/risks/{risk.id}',
+            dedupe_key=f'risk_reassess_{"overdue" if overdue else "due"}:{risk.id}:{d}',
+        )
 
     for audit in Audit.query.filter_by(organization_id=org_id).filter(Audit.status != 'Completed').all():
         d = parse_date_safe(audit.end_date)
