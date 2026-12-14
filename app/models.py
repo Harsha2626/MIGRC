@@ -862,7 +862,7 @@ class Audit(db.Model):
 
     @property
     def open_findings(self):
-        return self.finding_items.filter_by(status='Open').count()
+        return self.finding_items.filter(AuditFinding.status.in_(['Open', 'In Progress'])).count()
 
     @property
     def next_status(self):
@@ -909,7 +909,7 @@ class AuditFinding(db.Model):
     type = db.Column(db.String(30), default='Observation')  # Observation, Non-Conformity, Recommendation
     severity = db.Column(db.String(20), default='Medium')   # Low, Medium, High, Critical
     description = db.Column(db.Text)
-    status = db.Column(db.String(20), default='Open')       # Open, Remediated
+    status = db.Column(db.String(20), default='Open')       # Open, In Progress, Remediated, Risk Accepted
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     control = db.relationship('Control')

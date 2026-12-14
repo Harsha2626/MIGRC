@@ -1,0 +1,129 @@
+/* Audit Center spacing system: 24px (--space-6) between cards/sections,
+   20px (--space-5) card padding, 16px (--space-4) inside panels, 8px (--space-2) between controls. */
+
+/* Header */
+.ac-header { margin-bottom: var(--space-6); align-items: flex-start; gap: var(--space-4) var(--space-6); }
+.ac-header .page-actions { gap: var(--space-2); align-items: center; }
+.page-actions form { display: flex; margin: 0; }
+.page-actions .btn { min-height: 40px; }
+
+/* KPI tiles: equal height, aligned, links look like tiles */
+.kpi-grid { gap: var(--space-4); margin-bottom: var(--space-6); align-items: stretch; }
+.kpi-grid > .kpi { height: 100%; padding: var(--space-4) var(--space-5); gap: var(--space-2); justify-content: center; }
+.kpi-grid > a.kpi:focus-visible { outline: none; box-shadow: var(--ring); }
+
+/* Cards: one vertical gap token, no double margins */
+.ac-card { margin-bottom: var(--space-6); }
+.ac-card > .card-header { padding: var(--space-4) var(--space-5); flex-wrap: wrap; row-gap: var(--space-3); }
+.ac-card > .card-body { padding: var(--space-5); }
+.ac-card > .card-body.no-padding { padding: 0; }
+.ac-card .card-title { display: flex; align-items: center; gap: var(--space-2); }
+.ac-card .card-title i { color: var(--text-muted); font-size: 0.9em; }
+.ac-card .flow { padding: var(--space-2) 0; }
+
+/* Evidence checklist table */
+#evidence-checklist .table-container { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+#evidence-checklist th, #evidence-checklist td { padding: var(--space-3) var(--space-4); vertical-align: middle; }
+#evidence-checklist td:first-child { min-width: 200px; overflow-wrap: anywhere; }
+#evidence-checklist .cluster { gap: var(--space-2); flex-wrap: wrap; }
+#evidence-checklist .cluster form { margin: 0; }
+#evidence-checklist .btn-sm, #evidence-checklist .attach-panel .btn { min-height: 36px; }
+#evidence-checklist .attach-panel { margin-top: var(--space-3); padding: var(--space-4); gap: var(--space-3); }
+
+/* Reveal / edit panels */
+#findings .reveal { margin: 0 0 var(--space-5); padding: var(--space-4); border: 1px solid var(--border-light); }
+#findings .reveal .form-group { margin-bottom: var(--space-3); }
+#findings .reveal .form-group.mb-0 { margin-bottom: 0; }
+#findings .reveal form > .btn { margin-top: var(--space-1); }
+
+/* AI suggestions panel */
+.ac-suggest { margin: 0 0 var(--space-5); border: 1px solid var(--border-color); border-left: 3px solid var(--accent-primary); border-radius: var(--radius-md); background: var(--bg-tertiary); }
+.ac-suggest-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-3) var(--space-4); min-height: 44px; cursor: pointer; }
+.ac-suggest-summary:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--radius-md); }
+.ac-suggest > form { padding: var(--space-1) var(--space-4) var(--space-4); border-top: 1px solid var(--border-light); display: grid; gap: var(--space-2); padding-top: var(--space-3); }
+.ac-select-all { display: flex; align-items: center; gap: var(--space-2); min-height: 40px; }
+.ac-suggest-item { margin: 0; padding: var(--space-2) var(--space-3); }
+.ac-suggest-item label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: 40px; font-size: var(--text-sm); cursor: pointer; overflow-wrap: anywhere; }
+.ac-suggest-item input[type="checkbox"], .ac-select-all input[type="checkbox"] { flex: none; width: 18px; height: 18px; }
+.ac-suggest > form > .btn { justify-self: start; margin-top: var(--space-2); }
+
+/* Finding cards */
+#findings .finding { margin: 0 0 var(--space-4); padding: var(--space-4) var(--space-5); border-radius: var(--radius-lg); }
+#findings .finding:last-child { margin-bottom: 0; }
+#findings .finding-head { gap: var(--space-2) var(--space-4); margin-bottom: var(--space-3); }
+#findings .finding > p { line-height: 1.55; margin: 0 0 var(--space-4); }
+#findings .finding-remediation { padding: var(--space-4); }
+#findings .finding-remediation h3 { font-size: var(--text-sm); font-weight: 600; margin: 0 0 var(--space-3); }
+#findings .finding-remediation > p { margin: 0 0 var(--space-3); }
+.ac-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-4); }
+.ac-dl dt, .ac-dl dd { margin: 0; overflow-wrap: anywhere; }
+.ac-finding-actions { gap: var(--space-2); }
+.ac-finding-actions form { margin: 0; }
+.ac-finding-actions form.cluster { gap: var(--space-2); }
+.ac-finding-actions .btn-sm { min-height: 36px; }
+.ac-status-select { width: auto; min-width: 140px; min-height: 36px; padding-top: 0; padding-bottom: 0; }
+.ac-finding-actions + .reveal { margin-top: var(--space-4); }
+
+/* Audits list */
+.card-grid { gap: var(--space-4) var(--space-4); align-items: stretch; }
+.audit-card { display: flex; flex-direction: column; height: 100%; }
+.audit-card > .card-body { flex: 1; padding: var(--space-5); }
+.audit-card > .card-header { padding: var(--space-4) var(--space-5); align-items: flex-start; }
+.audit-card .card-actions { flex: none; }
+.audit-facts { gap: var(--space-4); margin-bottom: var(--space-5); }
+.audit-card .progress-label { margin-bottom: var(--space-2); }
+.audit-card .progress + .progress-label { margin-top: var(--space-2); margin-bottom: 0; }
+.filter-bar { margin-bottom: var(--space-5); }
+.empty-state { padding: var(--space-10) var(--space-5); }
+
+@media (max-width: 640px) {
+  .ac-header .page-actions { width: 100%; }
+  .ac-header .page-actions > .btn, .ac-header .page-actions > form { flex: 1 1 calc(50% - var(--space-2)); }
+  .ac-header .page-actions > form .btn { width: 100%; }
+  .ac-card > .card-body { padding: var(--space-4); }
+  #findings .finding { padding: var(--space-4); }
+  .ac-finding-actions .btn-sm, #evidence-checklist .btn-sm, .ac-status-select { min-height: 40px; }
+  .ac-finding-actions > .btn, .ac-finding-actions > form.cluster { flex: 1 1 auto; }
+  .ac-dl { grid-template-columns: 1fr; gap: 0 var(--space-4); }
+  .ac-dl dt { margin-top: var(--space-2); }
+  .card-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- Second pass ---- */
+/* D1: revealed panels read as distinct sections */
+#findings .reveal { margin: var(--space-4) 0 0; }
+#findings .reveal + .reveal { margin-top: var(--space-3); }
+#findings > .card-body > .reveal { margin: 0 0 var(--space-4); }
+.ac-panel-title { font-size: var(--text-sm); font-weight: 600; margin: 0 0 var(--space-3); padding-bottom: var(--space-2); border-bottom: 1px solid var(--border-color); }
+#findings .reveal form > :last-child { margin-bottom: 0; }
+#findings .reveal textarea.form-control { display: block; }
+#findings .reveal .form-grid-4, #findings .reveal .form-grid-3 { align-items: start; margin-bottom: var(--space-3); }
+#findings .reveal .form-grid-4 .form-group, #findings .reveal .form-grid-3 .form-group { margin-bottom: 0; }
+#findings .reveal label { display: block; margin-bottom: var(--space-1); line-height: 1.3; }
+
+/* D2: one gap token between rows inside #findings */
+.ac-suggest > form { gap: var(--space-4); }
+.ac-suggest-item { margin: 0; }
+#findings .finding { margin-bottom: var(--space-4); }
+#findings .ac-suggest-item { margin: 0; } /* grid row-gap already spaces rows; #findings .finding (id specificity) re-added a 16px margin */
+
+/* D4: trigger open state */
+[data-toggle-panel][aria-expanded="true"] { background: var(--accent-primary-light); border-color: var(--accent-primary); color: var(--accent-primary); box-shadow: inset 0 0 0 1px var(--accent-primary); }
+
+/* D5: summary chevron */
+.ac-suggest-summary { list-style: none; position: relative; padding-right: var(--space-10); }
+.ac-suggest-summary::-webkit-details-marker { display: none; }
+.ac-suggest-summary::after { content: ''; position: absolute; right: var(--space-4); top: 50%; width: 8px; height: 8px; margin-top: -6px; border-right: 2px solid var(--text-secondary); border-bottom: 2px solid var(--text-secondary); transform: rotate(45deg); transition: transform var(--duration-fast, 150ms); }
+.ac-suggest[open] > .ac-suggest-summary::after { transform: rotate(-135deg); margin-top: -2px; }
+@media (prefers-reduced-motion: reduce) { .ac-suggest-summary::after { transition: none; } }
+
+/* D3: >=40px tap targets on phones */
+@media (max-width: 640px) {
+  .ac-header .page-actions .btn, .ac-card .btn, .ac-card .btn-sm, .empty-state .btn, .page-header .btn,
+  .audit-card .btn-sm, .ac-status-select, #auditSearch, #auditStatusFilter, .filter-bar .form-control, .filter-bar .filter-select { min-height: 40px; }
+  .btn-icon.btn-sm { width: 40px; height: 40px; }
+  #evidence-checklist td a, .audit-card .card-link { display: inline-flex; align-items: center; min-height: 40px; }
+  .ac-suggest-summary, .ac-select-all, .ac-suggest-item label { min-height: 44px; }
+  .filter-bar > * { min-height: 40px; }
+  .kpi-grid > a.kpi { min-height: 44px; }
+}

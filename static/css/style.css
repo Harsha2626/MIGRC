@@ -2863,6 +2863,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent-primary
 /* ---- KPI tiles ---- */
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--space-4); margin-bottom: var(--space-6); }
 .kpi { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: var(--radius-lg); padding: var(--space-4) var(--space-5); box-shadow: var(--shadow-xs); display: flex; flex-direction: column; gap: 6px; position: relative; min-width: 0; }
+a.kpi { text-decoration: none; color: inherit; cursor: pointer; }
+a.kpi:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); }
+a.kpi:focus-visible { outline: none; box-shadow: var(--ring); }
+html { scroll-behavior: smooth; }
+#findings, #evidence-checklist { scroll-margin-top: 1rem; }
 .kpi-label { font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); display: flex; align-items: center; gap: 8px; }
 .kpi-label i { color: var(--text-muted); font-size: 13px; }
 .kpi-value { font-size: 2rem; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; color: var(--text-primary); }

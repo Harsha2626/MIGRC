@@ -4,13 +4,14 @@
 
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/page-b.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/audit-center.css') }}">
 {% set pill_of = {'Completed': 'pill-completed', 'Under Review': 'pill-in-review', 'In Progress': 'pill-in-progress'} %}
 {% set icon_of = {'Completed': 'fa-check', 'Under Review': 'fa-magnifying-glass', 'In Progress': 'fa-spinner', 'Scheduled': 'fa-calendar'} %}
 {% set sev_pill = {'Critical': 'pill-critical', 'High': 'pill-warning', 'Medium': 'pill-info'} %}
 {% set AUDIT_STEPS = ['Scheduled', 'In Progress', 'Under Review', 'Completed'] %}
 {% set current_index = AUDIT_STEPS.index(audit.status) if audit.status in AUDIT_STEPS else -1 %}
 
-<div class="page-header">
+<div class="page-header ac-header">
     <div>
         <div class="page-eyebrow">{{ audit.framework }}</div>
         <h1>{{ audit.name }}</h1>
@@ -24,6 +25,11 @@
     <div class="page-actions">
         <a href="{{ url_for('audits.audit_report', audit_id=audit.id) }}" class="btn btn-secondary" target="_blank" rel="noopener"><i class="fas fa-file-lines" aria-hidden="true"></i> View report<span class="sr-only"> (opens in a new tab)</span></a>
         <a href="{{ url_for('audits.audit_report_pdf', audit_id=audit.id) }}" class="btn btn-secondary"><i class="fas fa-file-pdf" aria-hidden="true"></i> Download PDF</a>
+        <a href="{{ url_for('audits.audit_package_zip', audit_id=audit.id) }}" class="btn btn-secondary"><i class="fas fa-box-archive" aria-hidden="true"></i> Evidence package (ZIP)</a>
+        <form method="POST" action="{{ url_for('audits.sync_evidence', audit_id=audit.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-secondary"><i class="fas fa-rotate" aria-hidden="true"></i> Sync from Compliance</button>
+        </form>
         <a href="/audits" class="btn btn-secondary"><i class="fas fa-arrow-left" aria-hidden="true"></i> Back</a>
     </div>
 </div>
@@ -33,22 +39,22 @@
         <div class="kpi-label"><i class="fas fa-list-check" aria-hidden="true"></i> Controls in scope</div>
         <div class="kpi-value">{{ evidence_items|length }}</div>
     </div>
-    <div class="kpi kpi-accent-success">
+    <a class="kpi kpi-accent-success" href="#evidence-checklist">
         <div class="kpi-label"><i class="fas fa-circle-check" aria-hidden="true"></i> Evidence collected</div>
         <div class="kpi-value">{{ audit.evidence_collected }}<small> / {{ audit.evidence_total }}</small></div>
-    </div>
-    <div class="kpi kpi-accent-warning">
+    </a>
+    <a class="kpi kpi-accent-warning" href="#findings">
         <div class="kpi-label"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> Findings</div>
         <div class="kpi-value">{{ audit.findings }}</div>
-    </div>
-    <div class="kpi kpi-accent-danger">
+    </a>
+    <a class="kpi kpi-accent-danger" href="#findings">
         <div class="kpi-label"><i class="fas fa-clock" aria-hidden="true"></i> Open findings</div>
         <div class="kpi-value">{{ audit.open_findings }}</div>
-    </div>
+    </a>
 </div>
 
 <!-- Audit lifecycle -->
-<div class="card">
+<div class="card ac-card">
     <div class="card-header">
         <div>
             <h2 class="card-title">Audit progress</h2>
@@ -79,7 +85,7 @@
 </div>
 
 <!-- Evidence Checklist -->
-<div class="card">
+<div class="card ac-card" id="evidence-checklist">
     <div class="card-header">
         <div>
             <h2 class="card-title"><i class="fas fa-folder-open" aria-hidden="true"></i> Evidence checklist</h2>
@@ -157,15 +163,16 @@
 </div>
 
 <!-- Findings -->
-<div class="card">
+<div class="card ac-card" id="findings">
     <div class="card-header">
         <div>
             <h2 class="card-title"><i class="fas fa-magnifying-glass" aria-hidden="true"></i> Findings</h2>
             <div class="card-subtitle">{{ audit.findings }} logged, {{ audit.open_findings }} open</div>
         </div>
-        <button type="button" class="btn btn-sm btn-primary" data-toggle-panel="addFinding" aria-expanded="false" aria-controls="addFinding"><i class="fas fa-plus" aria-hidden="true"></i> Log finding</button>
+        {% if current_user.has_permission('audit_write') %}<button type="button" class="btn btn-sm btn-primary" data-toggle-panel="addFinding" aria-expanded="false" aria-controls="addFinding"><i class="fas fa-plus" aria-hidden="true"></i> Log finding</button>{% endif %}
     </div>
     <div class="card-body">
+        {% if current_user.has_permission('audit_write') %}
         <div id="addFinding" class="reveal" hidden>
             <form method="POST" action="{{ url_for('audits.add_finding', audit_id=audit.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -198,50 +205,138 @@
             </form>
         </div>
 
+        {% endif %}
+
+        {% if suggestions and current_user.has_permission('audit_write') %}
+        <details class="ac-suggest">
+            <summary class="ac-suggest-summary"><strong><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> Suggested findings from AI review</strong>
+                <span class="text-sm text-muted">({{ suggestions|length }} - from open AI gaps and controls with no evidence)</span></summary>
+            <form method="POST" action="{{ url_for('audits.accept_suggested_findings', audit_id=audit.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label class="text-sm ac-select-all"><input type="checkbox" onclick="this.closest('form').querySelectorAll('input[name=keys]').forEach(c=>c.checked=this.checked)"> Select all</label>
+                {% for p in suggestions %}
+                <div class="finding ac-suggest-item">
+                    <label><input type="checkbox" name="keys" value="{{ p.key }}">
+                        <span class="pill pill-neutral">{{ p.type }}</span>
+                        <span class="pill {{ sev_pill.get(p.severity, 'pill-neutral') }}">{{ p.severity }}</span>
+                        {{ p.description }}</label>
+                </div>
+                {% endfor %}
+                <button type="submit" class="btn btn-primary">Log selected as findings</button>
+            </form>
+        </details>
+        {% endif %}
+
         {% if findings %}
         {% for f in findings %}
-        <div class="finding">
+        {% set r = f.remediation %}
+        {% set overdue = r and r.deadline and r.status != 'Completed' and r.deadline < today %}
+        <div class="finding" id="finding-{{ f.id }}">
             <div class="finding-head">
                 <div class="finding-tags">
                     <span class="pill pill-neutral">{{ f.type }}</span>
                     <span class="pill {{ sev_pill.get(f.severity, 'pill-neutral') }}">{{ f.severity }}</span>
                     {% if f.control %}<span class="text-sm text-muted cell-mono">{{ f.control.code }}</span>{% endif %}
                 </div>
-                {% if f.status == 'Remediated' %}<span class="pill pill-completed"><i class="fas fa-check" aria-hidden="true"></i>{{ f.status }}</span>
-                {% else %}<span class="pill pill-failing"><i class="fas fa-xmark" aria-hidden="true"></i>{{ f.status }}</span>{% endif %}
+                <div class="finding-tags">
+                    {% if overdue %}<span class="pill pill-critical"><i class="fas fa-hourglass-end" aria-hidden="true"></i> Overdue</span>{% endif %}
+                    {% if f.status == 'Remediated' %}<span class="pill pill-completed"><i class="fas fa-check" aria-hidden="true"></i> Remediated</span>
+                    {% elif f.status == 'In Progress' %}<span class="pill pill-warning"><i class="fas fa-spinner" aria-hidden="true"></i> In Progress</span>
+                    {% elif f.status == 'Risk Accepted' %}<span class="pill pill-neutral"><i class="fas fa-handshake" aria-hidden="true"></i> Risk Accepted</span>
+                    {% else %}<span class="pill pill-failing"><i class="fas fa-xmark" aria-hidden="true"></i> {{ f.status }}</span>{% endif %}
+                </div>
             </div>
             <p>{{ f.description }}</p>
 
             <div class="finding-remediation">
                 <h3>Remediation</h3>
-                <form method="POST" action="{{ url_for('audits.save_remediation', audit_id=audit.id, finding_id=f.id) }}">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <div class="form-grid-4">
-                        <div class="form-group">
-                            <label for="remOwner{{ f.id }}">Owner</label>
-                            <input type="text" id="remOwner{{ f.id }}" name="owner" class="form-control" value="{{ f.remediation.owner if f.remediation else '' }}">
+                {% if r %}
+                <dl class="text-sm ac-dl">
+                    <dt class="text-muted">Status</dt><dd>{{ r.status }}{% if r.completed_at and r.status == 'Completed' %} &middot; completed {{ r.completed_at.strftime('%Y-%m-%d') }}{% endif %}</dd>
+                    <dt class="text-muted">Owner</dt><dd>{{ r.owner or '—' }}</dd>
+                    <dt class="text-muted">Deadline</dt><dd>{{ r.deadline or '—' }}{% if overdue %} <strong>(overdue)</strong>{% endif %}</dd>
+                    {% if r.notes %}<dt class="text-muted">Notes</dt><dd>{{ r.notes }}</dd>{% endif %}
+                </dl>
+                {% else %}
+                <p class="text-sm text-muted">No remediation plan yet.{% if current_user.has_permission('audit_write') %} Use "Edit remediation" to assign an owner and a deadline.{% endif %}</p>
+                {% endif %}
+
+                {% if current_user.has_permission('audit_write') %}
+                <div class="cluster ac-finding-actions">
+                    <form method="POST" action="{{ url_for('audits.set_finding_status', audit_id=audit.id, finding_id=f.id) }}" class="cluster">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <label class="sr-only" for="fstatus{{ f.id }}">Finding status</label>
+                        <select id="fstatus{{ f.id }}" name="status" class="form-control ac-status-select">
+                            {% for s in ['Open', 'In Progress', 'Remediated', 'Risk Accepted'] %}<option {% if s == f.status %}selected{% endif %}>{{ s }}</option>{% endfor %}
+                        </select>
+                        <button type="submit" class="btn btn-sm btn-secondary">Set status</button>
+                    </form>
+                    <button type="button" class="btn btn-sm btn-secondary" data-toggle-panel="rem-{{ f.id }}" aria-expanded="false" aria-controls="rem-{{ f.id }}"><i class="fas fa-pen" aria-hidden="true"></i> {{ 'Edit remediation' if r else 'Add remediation' }}</button>
+                    <button type="button" class="btn btn-sm btn-secondary" data-toggle-panel="edit-{{ f.id }}" aria-expanded="false" aria-controls="edit-{{ f.id }}"><i class="fas fa-pen-to-square" aria-hidden="true"></i> Edit finding</button>
+                    {% if current_user.has_permission('delete') %}
+                    <form method="POST" action="{{ url_for('audits.delete_finding', audit_id=audit.id, finding_id=f.id) }}" onsubmit="return confirm('Delete this finding and its remediation?');">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-sm btn-secondary"><i class="fas fa-trash" aria-hidden="true"></i> Delete</button>
+                    </form>
+                    {% endif %}
+                </div>
+
+                <div id="rem-{{ f.id }}" class="reveal" hidden>
+                    <h4 class="ac-panel-title">Remediation plan</h4>
+                    <form method="POST" action="{{ url_for('audits.save_remediation', audit_id=audit.id, finding_id=f.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <div class="form-grid-4">
+                            <div class="form-group">
+                                <label for="remOwner{{ f.id }}">Owner</label>
+                                <input type="text" id="remOwner{{ f.id }}" name="owner" class="form-control" value="{{ r.owner if r else '' }}">
+                            </div>
+                            <div class="form-group">
+                                <label for="remDeadline{{ f.id }}">Deadline</label>
+                                <input type="date" id="remDeadline{{ f.id }}" name="deadline" class="form-control" value="{{ r.deadline if r else '' }}">
+                            </div>
+                            <div class="form-group">
+                                <label for="remStatus{{ f.id }}">Status</label>
+                                <select id="remStatus{{ f.id }}" name="status" class="form-control">
+                                    {% for s in ['Planned', 'In Progress', 'Completed'] %}
+                                    <option {% if r and r.status == s %}selected{% endif %}>{{ s }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
                         </div>
                         <div class="form-group">
-                            <label for="remDeadline{{ f.id }}">Deadline</label>
-                            <input type="date" id="remDeadline{{ f.id }}" name="deadline" class="form-control" value="{{ f.remediation.deadline if f.remediation else '' }}">
+                            <label class="sr-only" for="remNotes{{ f.id }}">Remediation notes</label>
+                            <input type="text" id="remNotes{{ f.id }}" name="notes" class="form-control" placeholder="Remediation notes..." value="{{ r.notes if r else '' }}">
+                        </div>
+                        <button type="submit" class="btn btn-primary">Save</button>
+                    </form>
+                </div>
+
+                <div id="edit-{{ f.id }}" class="reveal" hidden>
+                    <h4 class="ac-panel-title">Edit finding</h4>
+                    <form method="POST" action="{{ url_for('audits.edit_finding', audit_id=audit.id, finding_id=f.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <div class="form-grid-4">
+                            <div class="form-group">
+                                <label for="editType{{ f.id }}">Type</label>
+                                <select id="editType{{ f.id }}" name="type" class="form-control">
+                                    {% for t in finding_types %}<option {% if t == f.type %}selected{% endif %}>{{ t }}</option>{% endfor %}
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="editSev{{ f.id }}">Severity</label>
+                                <select id="editSev{{ f.id }}" name="severity" class="form-control">
+                                    {% for s in finding_severities %}<option {% if s == f.severity %}selected{% endif %}>{{ s }}</option>{% endfor %}
+                                </select>
+                            </div>
                         </div>
                         <div class="form-group">
-                            <label for="remStatus{{ f.id }}">Status</label>
-                            <select id="remStatus{{ f.id }}" name="status" class="form-control">
-                                {% for s in ['Planned', 'In Progress', 'Completed'] %}
-                                <option {% if f.remediation and f.remediation.status == s %}selected{% endif %}>{{ s }}</option>
-                                {% endfor %}
-                            </select>
+                            <label for="editDesc{{ f.id }}">Description</label>
+                            <textarea id="editDesc{{ f.id }}" name="description" class="form-control" required>{{ f.description }}</textarea>
                         </div>
-                        <div class="form-group">
-                            <button type="submit" class="btn btn-primary">Save</button>
-                        </div>
-                    </div>
-                    <div class="form-group mb-0">
-                        <label class="sr-only" for="remNotes{{ f.id }}">Remediation notes</label>
-                        <input type="text" id="remNotes{{ f.id }}" name="notes" class="form-control" placeholder="Remediation notes..." value="{{ f.remediation.notes if f.remediation else '' }}">
-                    </div>
-                </form>
+                        <button type="submit" class="btn btn-primary">Save finding</button>
+                    </form>
+                </div>
+                {% endif %}
             </div>
         </div>
         {% endfor %}

@@ -1,3 +1,4 @@
+import hashlib
 import os
 from datetime import datetime
 from flask import Blueprint, render_template, request, redirect, url_for, flash, current_app, Response, g
@@ -7,6 +8,7 @@ from app.models import db, Audit, AuditEvidence, AuditFinding, Remediation, Fram
 from app.services.activity import log_activity
 from app.services.notifications import notify_finding_assigned
 from app.services.pdf_reports import build_audit_report_pdf
+from app.services.audit_package import build_audit_package
 from app.services.csv_export import csv_response
 from app.utils import allowed_file, require_permission
 
@@ -14,6 +16,12 @@ audits_bp = Blueprint('audits', __name__)
 
 FINDING_TYPES = ['Observation', 'Non-Conformity', 'Recommendation']
 FINDING_SEVERITIES = ['Low', 'Medium', 'High', 'Critical']
+REMEDIATION_STATUSES = ['Planned', 'In Progress', 'Completed']
+FINDING_STATUSES = ['Open', 'In Progress', 'Remediated', 'Risk Accepted']
+
+
+def _finding_url(audit_id, finding_id):
+    return url_for('audits.audit_detail', audit_id=audit_id, _anchor=f'finding-{finding_id}')
 
 
 @audits_bp.route('/audits')
@@ -29,6 +37,20 @@ def audits():
     all_controls = Control.query.filter(Control.framework_id.in_(visible_fw_ids)).order_by(Control.code).all()
     return render_template('audits.html', page='audits', audits=all_audits,
         frameworks=frameworks, all_controls=all_controls)
+
+
+def _sync_from_compliance(audit):
+    """Link evidence already mapped to each in-scope control (Compliance module) to audit rows that
+    have none yet: prefer Approved, skip Rejected. Never overrides evidence linked by hand."""
+    linked = 0
+    for ae in audit.evidence_items.filter(AuditEvidence.evidence_id.is_(None)):
+        mapped = [m.evidence for m in EvidenceMapping.for_org(audit.organization_id, ae.control_id).order_by(EvidenceMapping.id)]
+        usable = [e for e in mapped if e.status != 'Rejected']
+        best = next((e for e in usable if e.status == 'Approved'), usable[0] if usable else None)
+        if best:
+            ae.evidence_id, ae.status, ae.collected_at = best.id, 'Collected', datetime.utcnow()
+            linked += 1
+    return linked
 
 
 @audits_bp.route('/audits/add', methods=['POST'])
@@ -72,9 +94,11 @@ def add_audit():
         if control:
             db.session.add(AuditEvidence(audit_id=audit.id, control_id=control.id, status='Missing'))
 
-    log_activity('created', 'Audit', name, f'{current_user.name} created audit "{name}" scoped to {len(scope_controls)} control(s)')
+    db.session.flush()
+    prelinked = _sync_from_compliance(audit)
+    log_activity('created', 'Audit', name, f'{current_user.name} created audit "{name}" scoped to {len(scope_controls)} control(s), {prelinked} pre-linked from Compliance evidence')
     db.session.commit()
-    flash(f'Audit "{name}" created with {len(scope_controls)} control(s) in scope.', 'success')
+    flash(f'Audit "{name}" created with {len(scope_controls)} control(s) in scope; {prelinked} already had evidence in Compliance.', 'success')
     return redirect(url_for('audits.audit_detail', audit_id=audit.id))
 
 
@@ -97,8 +121,56 @@ def audit_detail(audit_id):
     return render_template('audit_detail.html', page='audits',
         audit=audit, evidence_items=evidence_items,
         existing_evidence_by_control=existing_evidence_by_control,
-        findings=findings, all_controls=all_controls,
+        findings=findings, all_controls=all_controls, suggestions=suggest_findings(audit),
+        today=datetime.utcnow().strftime('%Y-%m-%d'),
         finding_types=FINDING_TYPES, finding_severities=FINDING_SEVERITIES)
+
+
+_AI_SEVERITY = {'Rejected': 'High', 'Needs Human Review': 'Medium'}  # anything else (e.g. Approved) -> Low
+
+
+def suggest_findings(audit):
+    """Proposed findings, derived from data already stored (no AI call): every open AI gap on a
+    control's linked evidence, plus controls with no evidence at all. Excludes proposals already
+    logged. `key` is a stable hash so the accept route can recompute and match, never trusting
+    client-supplied text."""
+    existing = {f.description for f in audit.finding_items}
+    out = []
+    for ae in audit.evidence_items.order_by(AuditEvidence.id):
+        ev = ae.evidence if ae.evidence and ae.evidence.organization_id == audit.organization_id else None
+        if ev is None:
+            items = [('Non-Conformity', 'High', f'{ae.control.code}: no evidence collected for "{ae.control.title}".')]
+        else:
+            verdict = ev.ai_suggested_status
+            items = [('Non-Conformity' if verdict == 'Rejected' else 'Observation', _AI_SEVERITY.get(verdict, 'Low'),
+                      f'{ae.control.code}: {g["gap"]}' + (f' Suggested action: {g["suggestion"]}' if g.get('suggestion') else '')
+                      + f' [AI evidence review of "{ev.title}"]')
+                     for g in ev.gaps if g.get('state') == 'open']
+        for typ, sev, desc in items:
+            if desc not in existing:
+                out.append({'key': hashlib.sha1(f'{ae.control_id}|{desc}'.encode()).hexdigest()[:16],
+                            'control_id': ae.control_id, 'control': ae.control.code,
+                            'type': typ, 'severity': sev, 'description': desc})
+    return out
+
+
+@audits_bp.route('/audits/<int:audit_id>/findings/accept-suggested', methods=['POST'])
+@login_required
+@require_permission('audit_write')
+def accept_suggested_findings(audit_id):
+    audit = Audit.query.filter_by(id=audit_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
+    chosen = set(request.form.getlist('keys'))
+    n = 0
+    for p in suggest_findings(audit):
+        if p['key'] in chosen:
+            db.session.add(AuditFinding(audit_id=audit.id, control_id=p['control_id'], type=p['type'],
+                                        severity=p['severity'], description=p['description'], status='Open'))
+            n += 1
+    if n:
+        log_activity('created', 'Audit', audit.name, f'{current_user.name} logged {n} finding(s) from AI suggestions on audit "{audit.name}"')
+    db.session.commit()
+    flash(f'{n} finding(s) logged from AI suggestions.' if n else 'No suggestions were selected.', 'success' if n else 'info')
+    return redirect(url_for('audits.audit_detail', audit_id=audit_id, _anchor='findings'))
 
 
 @audits_bp.route('/audits/<int:audit_id>/status', methods=['POST'])
@@ -117,6 +189,18 @@ def update_audit_status(audit_id):
     db.session.commit()
     flash(f'Audit moved to {target}.', 'success')
     return redirect(url_for('audits.audit_detail', audit_id=audit.id))
+
+
+@audits_bp.route('/audits/<int:audit_id>/sync-evidence', methods=['POST'])
+@login_required
+@require_permission('audit_write')
+def sync_evidence(audit_id):
+    audit = Audit.query.filter_by(id=audit_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
+    n = _sync_from_compliance(audit)
+    log_activity('status_changed', 'Audit', audit.name, f'{current_user.name} synced {n} evidence item(s) from Compliance into audit "{audit.name}"')
+    db.session.commit()
+    flash(f'{n} control(s) linked to evidence from Compliance.' if n else 'Nothing new to link - no unlinked control has evidence in Compliance.', 'success' if n else 'info')
+    return redirect(url_for('audits.audit_detail', audit_id=audit_id))
 
 
 @audits_bp.route('/audits/<int:audit_id>/evidence/<int:evidence_id>/toggle', methods=['POST'])
@@ -248,7 +332,7 @@ def add_finding(audit_id):
     db.session.commit()
     notify_finding_assigned(finding)
     flash('Finding logged.', 'success')
-    return redirect(url_for('audits.audit_detail', audit_id=audit_id))
+    return redirect(url_for('audits.audit_detail', audit_id=audit_id, _anchor='findings'))
 
 
 @audits_bp.route('/audits/<int:audit_id>/findings/<int:finding_id>/remediation', methods=['POST'])
@@ -258,6 +342,9 @@ def save_remediation(audit_id, finding_id):
     audit = Audit.query.filter_by(id=audit_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
     finding = audit.finding_items.filter_by(id=finding_id).first_or_404()
     status = request.form.get('status', 'Planned')
+    if status not in REMEDIATION_STATUSES:
+        flash('Invalid remediation status.', 'error')
+        return redirect(_finding_url(audit_id, finding_id))
 
     if finding.remediation:
         remediation = finding.remediation
@@ -271,15 +358,67 @@ def save_remediation(audit_id, finding_id):
     remediation.notes = request.form.get('notes', '')
     if status == 'Completed':
         remediation.completed_at = datetime.utcnow()
-        finding.status = 'Remediated'
-    else:
-        finding.status = 'Open'
+    if finding.status != 'Risk Accepted':  # a deliberate risk acceptance is not overridden by remediation edits
+        finding.status = {'Completed': 'Remediated', 'In Progress': 'In Progress'}.get(status, 'Open')
 
     log_activity('status_changed', 'Audit', finding.audit.name,
         f'{current_user.name} set remediation for a finding on audit "{finding.audit.name}" to {status}')
     db.session.commit()
-    flash('Remediation updated.', 'success')
-    return redirect(url_for('audits.audit_detail', audit_id=audit_id))
+    flash(f'Remediation saved - status: {status}.' + (' Finding marked Remediated.' if status == 'Completed' and finding.status == 'Remediated' else ''), 'success')
+    return redirect(_finding_url(audit_id, finding_id))
+
+
+@audits_bp.route('/audits/<int:audit_id>/findings/<int:finding_id>/status', methods=['POST'])
+@login_required
+@require_permission('audit_write')
+def set_finding_status(audit_id, finding_id):
+    audit = Audit.query.filter_by(id=audit_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
+    finding = audit.finding_items.filter_by(id=finding_id).first_or_404()
+    status = request.form.get('status')
+    if status not in FINDING_STATUSES:
+        flash('Invalid finding status.', 'error')
+        return redirect(_finding_url(audit_id, finding_id))
+    finding.status = status
+    r = finding.remediation  # keep an existing remediation plan consistent with the new status
+    if r and status == 'Remediated' and r.status != 'Completed':
+        r.status, r.completed_at = 'Completed', datetime.utcnow()
+    elif r and status in ('Open', 'In Progress') and r.status == 'Completed':
+        r.status, r.completed_at = 'In Progress', None
+    log_activity('status_changed', 'Audit', audit.name, f'{current_user.name} set a finding on audit "{audit.name}" to {status}')
+    db.session.commit()
+    flash(f'Finding status set to {status}.', 'success')
+    return redirect(_finding_url(audit_id, finding_id))
+
+
+@audits_bp.route('/audits/<int:audit_id>/findings/<int:finding_id>/edit', methods=['POST'])
+@login_required
+@require_permission('audit_write')
+def edit_finding(audit_id, finding_id):
+    audit = Audit.query.filter_by(id=audit_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
+    finding = audit.finding_items.filter_by(id=finding_id).first_or_404()
+    description = request.form.get('description', '').strip()
+    ftype, severity = request.form.get('type'), request.form.get('severity')
+    if not description or ftype not in FINDING_TYPES or severity not in FINDING_SEVERITIES:
+        flash('A description, a valid type and a valid severity are required.', 'error')
+        return redirect(_finding_url(audit_id, finding_id))
+    finding.description, finding.type, finding.severity = description, ftype, severity
+    log_activity('updated', 'Audit', audit.name, f'{current_user.name} edited a finding on audit "{audit.name}": {description[:80]}')
+    db.session.commit()
+    flash('Finding updated.', 'success')
+    return redirect(_finding_url(audit_id, finding_id))
+
+
+@audits_bp.route('/audits/<int:audit_id>/findings/<int:finding_id>/delete', methods=['POST'])
+@login_required
+@require_permission('delete')
+def delete_finding(audit_id, finding_id):
+    audit = Audit.query.filter_by(id=audit_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
+    finding = audit.finding_items.filter_by(id=finding_id).first_or_404()
+    log_activity('deleted', 'Audit', audit.name, f'{current_user.name} deleted a finding from audit "{audit.name}": {(finding.description or "")[:80]}')
+    db.session.delete(finding)  # remediation cascades
+    db.session.commit()
+    flash('Finding deleted.', 'success')
+    return redirect(url_for('audits.audit_detail', audit_id=audit_id, _anchor='findings'))
 
 
 @audits_bp.route('/audits/<int:audit_id>/report')
@@ -301,6 +440,18 @@ def audit_report_pdf(audit_id):
     filename = f"{audit.name.replace(' ', '_')}_report.pdf"
     return Response(pdf_bytes, mimetype='application/pdf',
         headers={'Content-Disposition': f'attachment; filename={filename}'})
+
+
+@audits_bp.route('/audits/<int:audit_id>/package.zip')
+@login_required
+def audit_package_zip(audit_id):
+    audit = Audit.query.filter_by(id=audit_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
+    zip_bytes, digest = build_audit_package(audit, current_app.config['UPLOAD_FOLDER'])
+    log_activity('exported', 'Audit', audit.name, f'{current_user.name} exported evidence package (manifest sha256 {digest})')
+    db.session.commit()
+    return Response(zip_bytes, mimetype='application/zip',
+        headers={'Content-Disposition': f'attachment; filename={secure_filename(audit.name) or "audit"}_evidence_package.zip',
+                 'X-Package-SHA256': digest})
 
 
 @audits_bp.route('/audits/export')
