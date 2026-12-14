@@ -183,7 +183,7 @@
                         <td class="text-muted">{{ e.department or '-' }}</td>
                         <td class="actions">
                             <div class="pd-actions">
-                                <button type="button" class="btn btn-sm btn-secondary btn-icon" title="Send reminder" aria-label="Send reminder to {{ e.name }}" onclick='showToast({{ ("Reminder sent to " ~ e.name)|tojson }}, "info")'><i class="fas fa-paper-plane" aria-hidden="true"></i></button>
+                                <button type="button" class="btn btn-sm btn-secondary btn-icon" title="Send reminder" aria-label="Send reminder to {{ e.name }}" onclick="showToast('Reminders are coming soon.', 'info')"><i class="fas fa-paper-plane" aria-hidden="true"></i></button>
                                 <button type="button" class="btn btn-sm btn-secondary btn-icon" title="Edit" aria-label="Edit {{ e.name }}" onclick='showEditEmployeeModal({{ e.id }}, {{ e.name|tojson }}, {{ e.status|tojson }}, {{ (e.department or "")|tojson }}, {{ e.campaign_ids|tojson }})'><i class="fas fa-pen" aria-hidden="true"></i></button>
                                 <form method="POST" action="{{ url_for('people.delete_employee', employee_id=e.id) }}" class="pd-inline" data-confirm="Remove {{ e.name }}?" data-confirm-title="Remove employee" data-confirm-button="Remove">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

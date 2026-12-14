@@ -230,6 +230,23 @@ def update_risk_controls(risk_id):
     return redirect(url_for('risks.risk_detail', risk_id=risk_id))
 
 
+@risks_bp.route('/risks/<int:risk_id>/suggest-controls', methods=['POST'])
+@login_required
+@require_permission('write')
+def suggest_risk_controls(risk_id):
+    """AI-suggested mitigating controls. Nothing is persisted; the UI pre-selects nothing on its
+    own - the user ticks suggestions in the picker and saves via update_risk_controls."""
+    from app.services.ai_risk_controls import suggest_controls
+    risk = Risk.query.filter_by(id=risk_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
+    suggestions = suggest_controls(risk)
+    if suggestions is None:
+        return jsonify({'available': False, 'suggestions': []})
+    by_id = {c.id: c for c in Control.query.filter(Control.id.in_([s['control_id'] for s in suggestions])).all()}
+    return jsonify({'available': True, 'suggestions': [
+        dict(s, framework_id=by_id[s['control_id']].framework_id, code=by_id[s['control_id']].code,
+             title=by_id[s['control_id']].title) for s in suggestions]})
+
+
 @risks_bp.route('/risks/<int:risk_id>/treatments/add', methods=['POST'])
 @login_required
 @require_permission('write')

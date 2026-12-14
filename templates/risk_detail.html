@@ -109,11 +109,12 @@
                     <div class="picker-hint-box-header">
                         <i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i>
                         <span>AI Suggestions</span>
-                        <span class="pill pill-neutral push-right">Coming soon</span>
+                        <button type="button" class="btn btn-sm btn-secondary push-right" id="lcSuggestBtn" onclick="lcSuggest(this)">Suggest controls</button>
                     </div>
                     <p class="text-sm text-muted">
-                        AI integration is pending. Once enabled, MIGRC will analyze this risk and suggest the most relevant controls from your connected frameworks here &mdash; as suggestions only, for you to review and select below.
+                        MIGRC analyzes this risk and suggests relevant controls from your connected frameworks &mdash; suggestions only. Review and tick the ones you want below, then Save.
                     </p>
+                    <div id="lcSuggestions" role="status" aria-live="polite"></div>
                 </div>
 
                 <div class="picker-toolbar">
@@ -428,6 +429,34 @@ function toggleShowLinkedOnly(checked) {
     lcShowLinkedOnly = checked;
     lcPage = 1;
     lcRenderControlList();
+}
+
+function _esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : s; return d.innerHTML; }
+
+async function lcSuggest(btn) {
+    const out = document.getElementById('lcSuggestions');
+    btn.disabled = true;
+    out.textContent = 'Analyzing risk… this can take up to a minute.';
+    try {
+        const r = await fetch("{{ url_for('risks.suggest_risk_controls', risk_id=risk.id) }}", {
+            method: 'POST', credentials: 'same-origin',
+            headers: {'X-CSRFToken': document.querySelector('#linkControlsForm [name=csrf_token]').value}});
+        if (!r.ok) throw 0;
+        const d = await r.json();
+        if (!d.available || !d.suggestions.length) {
+            out.textContent = 'No AI suggestions available right now. You can still select controls manually.';
+            return;
+        }
+        out.innerHTML = d.suggestions.map(s => `
+            <label class="picker-row">
+                <input type="checkbox" ${lcSelectedIds.has(s.control_id) ? 'checked' : ''} onchange="lcToggleControl(${s.control_id}, this.checked)">
+                <span><strong>${_esc(s.code)}</strong> &ndash; ${_esc(s.title)}<br><span class="text-sm text-muted">${_esc(s.reason)} (${Math.round(s.confidence * 100)}%)</span></span>
+            </label>`).join('');
+    } catch (e) {
+        out.textContent = 'Could not fetch suggestions. You can still select controls manually.';
+    } finally {
+        btn.disabled = false;
+    }
 }
 
 function saveLinkedControls() {

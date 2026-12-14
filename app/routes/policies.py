@@ -155,10 +155,11 @@ def add_policy():
 @login_required
 def policy_detail(policy_id):
     policy = Policy.query.filter_by(id=policy_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
-    users = User.query.order_by(User.name).all()
+    users = sorted((m.user for m in OrganizationMembership.query.filter_by(organization_id=policy.organization_id)),
+                   key=lambda u: (u.name or '').lower())
     versions = policy.versions.all()
     reviews = policy.reviews.all()
-    unacked = [e for e in Employee.query.order_by(Employee.name).all()
+    unacked = [e for e in Employee.query.filter_by(organization_id=policy.organization_id).order_by(Employee.name).all()
                if e.id not in {a.employee_id for a in policy.acks}]
     acked = [a for a in policy.acks]
 
@@ -187,10 +188,7 @@ def policy_detail(policy_id):
 @require_permission('write')
 def edit_policy(policy_id):
     policy = Policy.query.filter_by(id=policy_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
-    name = request.form.get('name', '').strip()
-    if not name:
-        flash('Policy name is required.', 'error')
-        return redirect(url_for('policies.policy_detail', policy_id=policy_id))
+    name = request.form.get('name', '').strip() or policy.name
 
     content_changed = False
     if 'content' in request.form:
@@ -210,6 +208,10 @@ def edit_policy(policy_id):
                 next_version = 1.1
             policy.version = str(next_version)
         policy.content = new_content
+        if content_changed and policy.status in ('Pending Approval', 'Approved', 'Published'):
+            PolicyApproval.query.filter_by(policy_id=policy.id).delete()
+            policy.status = 'Draft'
+            flash('Content changed after sign-off: the policy is back to Draft and needs review and approval again.', 'warning')
 
     policy.name = name
     policy.owner = request.form.get('owner', policy.owner)
@@ -220,10 +222,15 @@ def edit_policy(policy_id):
     policy.entities = request.form.get('entities', policy.entities)
     if 'requirement_text' in request.form:
         policy.requirement_text = request.form.get('requirement_text', '').strip() or None
-    policy.last_reviewed = datetime.utcnow().strftime('%Y-%m-%d')
-    review_cycle_days = int(request.form.get('review_cycle_days') or policy.review_cycle_days)
-    policy.review_cycle_days = review_cycle_days
-    policy.next_review = (datetime.utcnow().date() + timedelta(days=review_cycle_days)).strftime('%Y-%m-%d')
+    # Cosmetic edits (effort, recurrence, department, entities, requirement) must not reset the review clock.
+    if content_changed or 'review_cycle_days' in request.form:
+        try:
+            review_cycle_days = max(1, int(request.form.get('review_cycle_days') or policy.review_cycle_days))
+        except (TypeError, ValueError):
+            review_cycle_days = policy.review_cycle_days
+        policy.last_reviewed = datetime.utcnow().strftime('%Y-%m-%d')
+        policy.review_cycle_days = review_cycle_days
+        policy.next_review = (datetime.utcnow().date() + timedelta(days=review_cycle_days)).strftime('%Y-%m-%d')
 
     log_activity('updated', 'Policy', name, f'{current_user.name} updated policy "{name}"' + (f' to v{policy.version}' if content_changed else ''))
     db.session.commit()
@@ -249,10 +256,14 @@ def submit_for_review(policy_id):
         flash('Please assign at least one approver.', 'error')
         return redirect(url_for('policies.policy_detail', policy_id=policy_id))
 
-    policy.assigned_reviewer_id = int(reviewer_id)
-    policy.approvers = User.query.filter(User.id.in_([int(i) for i in approver_ids])).all()
+    reviewer = next(iter(_org_user_ids(policy.organization_id, [reviewer_id])), None)
+    approvers = _org_user_ids(policy.organization_id, approver_ids)
+    if not reviewer or not approvers:
+        flash('Reviewer and approvers must be members of this organization.', 'error')
+        return redirect(url_for('policies.policy_detail', policy_id=policy_id))
+    policy.assigned_reviewer_id = reviewer.id
+    policy.approvers = approvers
     policy.status = 'Needs Review'
-    reviewer = User.query.get(int(reviewer_id))
 
     log_activity('status_changed', 'Policy', policy.name,
         f'{current_user.name} submitted policy "{policy.name}" for review by {reviewer.name if reviewer else "someone"}')
@@ -272,6 +283,12 @@ def review_policy(policy_id):
 
     decision = request.form.get('decision')
     comments = request.form.get('comments', '')
+    if decision not in ('approve', 'reject'):
+        flash('Invalid review decision.', 'error')
+        return redirect(url_for('policies.policy_detail', policy_id=policy_id))
+    if decision == 'approve' and not policy.approvers:
+        flash('Add at least one approver before approving this review.', 'error')
+        return redirect(url_for('policies.policy_detail', policy_id=policy_id))
 
     db.session.add(PolicyReview(
         policy_id=policy.id, reviewer_id=current_user.id,
@@ -340,9 +357,13 @@ def acknowledge_policy(policy_id):
 
     already_acked = {a.employee_id for a in policy.acks}
     added = 0
+    org_employee_ids = {e.id for e in Employee.query.filter_by(organization_id=policy.organization_id)}
     for employee_id in employee_ids:
+        if not employee_id.isdigit() or int(employee_id) not in org_employee_ids:
+            continue
         employee_id = int(employee_id)
         if employee_id not in already_acked:
+            already_acked.add(employee_id)
             db.session.add(PolicyAcknowledgement(policy_id=policy.id, employee_id=employee_id))
             added += 1
 
@@ -445,13 +466,13 @@ def upload_policy_file(policy_id):
 @require_permission('write')
 def link_policy_url(policy_id):
     policy = Policy.query.filter_by(id=policy_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
-    if policy.content or policy.file_path:
+    if policy.status != 'Not Uploaded' or policy.content or policy.file_path:
         flash('This policy already has content or an uploaded document.', 'error')
         return redirect(url_for('policies.policy_detail', policy_id=policy_id))
 
     url = request.form.get('external_url', '').strip()
-    if not url:
-        flash('Please provide a URL.', 'error')
+    if not url.lower().startswith(('http://', 'https://')):
+        flash('Please provide a valid http(s) URL.', 'error')
         return redirect(url_for('policies.policy_detail', policy_id=policy_id))
 
     policy.external_url = url
@@ -467,8 +488,8 @@ def link_policy_url(policy_id):
 @require_permission('write')
 def start_blank_policy(policy_id):
     policy = Policy.query.filter_by(id=policy_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
-    if policy.file_path or policy.external_url:
-        flash('This policy already has an uploaded document or linked URL.', 'error')
+    if policy.status != 'Not Uploaded' or policy.file_path or policy.external_url:
+        flash('This policy already has content, an uploaded document or a linked URL.', 'error')
         return redirect(url_for('policies.policy_detail', policy_id=policy_id))
 
     policy.content = policy.content or ''
@@ -477,6 +498,19 @@ def start_blank_policy(policy_id):
     db.session.commit()
     flash('Ready to draft — start writing below.', 'success')
     return redirect(url_for('policies.policy_detail', policy_id=policy_id))
+
+
+@policies_bp.route('/policies/<int:policy_id>/ai-draft', methods=['POST'])
+@login_required
+@require_permission('write')
+def ai_draft_policy(policy_id):
+    """AI first draft as JSON. Persists nothing - the editor shows it and a human saves."""
+    from app.services.ai_policy_draft import draft_policy
+    policy = Policy.query.filter_by(id=policy_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
+    if policy.file_path or policy.external_url:
+        return jsonify({'available': False, 'error': 'This policy is an uploaded file or external link.'}), 400
+    content = draft_policy(policy)
+    return jsonify({'available': content is not None, 'content': content or ''})
 
 
 @policies_bp.route('/policies/<int:policy_id>/file')
@@ -494,7 +528,6 @@ def download_policy_file(policy_id):
 
 @policies_bp.route('/policies/<int:policy_id>/approvers/sign-off', methods=['POST'])
 @login_required
-@require_permission('write')
 def sign_off_approval(policy_id):
     policy = Policy.query.filter_by(id=policy_id, organization_id=g.current_org.id if g.current_org else -1).first_or_404()
     if policy.status != 'Pending Approval':
@@ -565,6 +598,8 @@ def update_approvers(policy_id):
         return redirect(url_for('policies.policy_detail', policy_id=policy_id))
     user_ids = request.form.getlist('user_ids')
     policy.approvers = _org_user_ids(policy.organization_id, user_ids)
+    if len(policy.approvers) < len(set(user_ids)):
+        flash('Some selected users are not members of this organization and were skipped.', 'warning')
     log_activity('updated', 'Policy', policy.name, f'{current_user.name} updated approvers for policy "{policy.name}"')
     db.session.commit()
     flash('Approvers updated.', 'success')
@@ -655,7 +690,8 @@ def assign_policy_remediation(policy_id, evaluation_id):
     notes = request.form.get('remediation_notes', '').strip()
     mark_resolved = request.form.get('mark_resolved') == '1'
 
-    evaluation.remediation_assignee_id = int(assignee_id) if assignee_id else None
+    assignee = next(iter(_org_user_ids(policy.organization_id, [assignee_id])), None) if assignee_id else None
+    evaluation.remediation_assignee_id = assignee.id if assignee else None
     evaluation.remediation_due_date = due_date or None
     evaluation.remediation_notes = notes or None
     evaluation.remediation_status = 'Resolved' if mark_resolved else 'Open'
@@ -755,6 +791,8 @@ def link_controls(policy_id):
     visible_fw_ids = [fw.id for fw in Framework.visible_to(policy.organization_id).all()]
     added = 0
     for cid in control_ids:
+        if not cid.isdigit():
+            continue
         cid_int = int(cid)
         if cid_int not in existing_ids:
             control = Control.query.filter_by(id=cid_int).filter(Control.framework_id.in_(visible_fw_ids)).first()

@@ -24,17 +24,17 @@
         <div class="header-meta">
             <span class="pill {{ pill_of.get(policy.status, 'pill-neutral') }}"><i class="fas {{ icon_of.get(policy.status, 'fa-circle') }}" aria-hidden="true"></i>{{ policy.status }}</span>
             <span>{{ policy.owner or 'Unassigned owner' }}</span>
-            <span class="sep" aria-hidden="true">&middot;</span>
-            <span>Next review {{ policy.next_review }}</span>
+            {% if policy.next_review %}<span class="sep" aria-hidden="true">&middot;</span>
+            <span>Next review {{ policy.next_review }}</span>{% endif %}
         </div>
     </div>
     <div class="page-actions">
-        <button type="button" class="btn btn-secondary" id="askAiBtn" data-tooltip="AI integration is pending" data-tooltip-pos="bottom"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> Ask AI Teammates</button>
         <a href="/policies" class="btn btn-secondary"><i class="fas fa-arrow-left" aria-hidden="true"></i> Back</a>
     </div>
 </div>
 
 <!-- Summary tiles -->
+{% if policy.status != 'Not Uploaded' %}
 <div class="kpi-grid">
     <div class="kpi kpi-accent-primary">
         <div class="kpi-label"><i class="fas fa-code-branch" aria-hidden="true"></i> Version</div>
@@ -57,13 +57,13 @@
         <div class="kpi-value">{{ linked_controls|length }}</div>
     </div>
 </div>
+{% endif %}
 
 <!-- Lifecycle stepper -->
 <div class="card">
     <div class="card-header">
         <div>
             <h2 class="card-title">Policy lifecycle</h2>
-            <div class="card-subtitle">Not Uploaded &rarr; Draft &rarr; Needs Review &rarr; Pending Approval &rarr; Approved &rarr; Published &rarr; Retired</div>
         </div>
     </div>
     <div class="card-body">
@@ -98,7 +98,7 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn btn-sm btn-primary">Create blank</button>
                 </form>
-                {% endif %}
+                {% else %}<p class="text-sm text-muted">Requires write access.</p>{% endif %}
             </div>
             <div class="card start-card">
                 <div class="start-icon is-success"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i></div>
@@ -111,7 +111,7 @@
                     <input type="file" id="policyFileInput" name="file" class="form-control" accept=".pdf,.png,.jpg,.jpeg,.csv,.xlsx,.doc,.docx" required>
                     <button type="submit" class="btn btn-sm btn-primary">Upload</button>
                 </form>
-                {% endif %}
+                {% else %}<p class="text-sm text-muted">Requires write access.</p>{% endif %}
             </div>
             <div class="card start-card">
                 <div class="start-icon is-info"><i class="fas fa-link" aria-hidden="true"></i></div>
@@ -124,7 +124,7 @@
                     <input type="url" id="policyExternalUrl" name="external_url" class="form-control" placeholder="https://..." required>
                     <button type="submit" class="btn btn-sm btn-primary">Link</button>
                 </form>
-                {% endif %}
+                {% else %}<p class="text-sm text-muted">Requires write access.</p>{% endif %}
             </div>
         </div>
     </div>
@@ -304,6 +304,7 @@
                 {% else %}
                 <form method="POST" action="{{ url_for('policies.edit_policy', policy_id=policy.id) }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <fieldset {% if not current_user.can_write %}disabled{% endif %} class="fieldset-reset">
                     <div class="form-group">
                         <label for="policyName">Policy name <span class="required-star">*</span></label>
                         <input type="text" id="policyName" name="name" class="form-control" value="{{ policy.name }}" required>
@@ -324,11 +325,22 @@
                     </div>
                     <div class="form-group">
                         <label for="policyContent">Content</label>
+                        {% if current_user.can_write %}
+                        <div class="cluster between block-gap">
+                            <span class="text-sm text-muted">AI can write a first draft from the requirement and linked controls. Review and edit before saving.</span>
+                            <button type="button" class="btn btn-sm btn-secondary" id="aiDraftBtn"{% if not linked_controls and not policy.requirement_text %} disabled title="Add a requirement or link a control first"{% endif %}><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> Draft with AI</button>
+                        </div>
+                        <div id="aiDraftStatus" class="text-sm text-muted" role="status" aria-live="polite"></div>
+                        {% endif %}
                         <textarea id="policyContent" name="content" class="form-control" rows="10">{{ policy.content or '' }}</textarea>
                     </div>
+                    </fieldset>
+                    {% if current_user.can_write %}
                     <div class="form-actions">
-                        <button type="submit" class="btn btn-primary">Save (bumps version if content changed)</button>
+                        <button type="submit" class="btn btn-primary">Save</button>
+                        <span class="text-sm text-muted">Saving changed content creates a new version.</span>
                     </div>
+                    {% endif %}
                 </form>
                 {% endif %}
             </div>
@@ -344,7 +356,7 @@
                 {% if current_user.can_write %}
                 <form method="POST" action="{{ url_for('policies.evaluate_policy_route', policy_id=policy.id) }}" data-confirm="Run an AI evidence-sufficiency evaluation for this policy? This can take a minute or two." data-confirm-title="Run AI evaluation" data-confirm-button="Run evaluation" data-confirm-tone="neutral">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit" class="btn btn-sm btn-secondary"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> {{ 'Re-run evaluation' if latest_evaluation else 'Run evaluation' }}</button>
+                    <button type="submit" class="btn btn-sm btn-secondary"{% if not linked_controls %} disabled title="Link at least one control first"{% endif %}><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> {{ 'Re-run evaluation' if latest_evaluation else 'Run evaluation' }}</button>
                 </form>
                 {% endif %}
             </div>
@@ -458,14 +470,14 @@
                         <fieldset class="check-grid">
                             <legend class="sr-only">Employees to record as acknowledged</legend>
                             {% for e in unacked %}
-                            <label class="form-check"><input type="checkbox" name="employee_ids" value="{{ e.id }}" checked> {{ e.name }}</label>
+                            <label class="form-check"><input type="checkbox" name="employee_ids" value="{{ e.id }}"> {{ e.name }}</label>
                             {% endfor %}
                         </fieldset>
                         <button type="submit" class="btn btn-sm btn-primary">Record</button>
                     </form>
                 </div>
                 <div class="tag-list">
-                    {% for a in acked %}<span class="tag">{{ a.employee.name }}</span>{% endfor %}
+                    {% for a in acked[:20] %}<span class="tag">{{ a.employee.name }}</span>{% endfor %}{% if acked|length > 20 %}<span class="text-sm text-muted">+{{ acked|length - 20 }} more</span>{% endif %}
                     {% if not acked %}<span class="text-sm text-muted">No acknowledgements yet.</span>{% endif %}
                 </div>
             </div>
@@ -492,7 +504,8 @@
                             {% for u in policy.approvers %}<span class="tag">{{ u.name }}</span>{% else %}<span class="text-sm text-muted">None yet</span>{% endfor %}
                         </div>
                         {% if current_user.can_write %}
-                        <button type="button" class="btn btn-sm btn-secondary" id="editApproversBtn" {% if policy.status == 'Pending Approval' %}disabled title="Approvers are locked while approval is pending"{% endif %}><i class="fas fa-pen" aria-hidden="true"></i> Edit</button>
+                        <button type="button" class="btn btn-sm btn-secondary" id="editApproversBtn" {% if policy.status == 'Pending Approval' %}disabled aria-describedby="approversLockHelp"{% endif %}><i class="fas fa-pen" aria-hidden="true"></i> Edit</button>
+                        {% if policy.status == 'Pending Approval' %}<span class="text-sm text-muted" id="approversLockHelp">Locked while approval is pending</span>{% endif %}
                         {% endif %}
                     </div>
                     <div class="fact">
@@ -501,11 +514,11 @@
                         <form method="POST" action="{{ url_for('policies.edit_policy', policy_id=policy.id) }}" class="fact-row">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <input type="hidden" name="name" value="{{ policy.name }}">
-                            <input type="text" id="entitiesInput" name="entities" class="form-control" value="{{ policy.entities }}">
+                            <input type="text" id="entitiesInput" name="entities" class="form-control" value="{{ policy.entities or '' }}">
                             <button type="submit" class="btn btn-sm btn-secondary btn-icon" aria-label="Save entities"><i class="fas fa-check" aria-hidden="true"></i></button>
                         </form>
                         {% else %}
-                        <span class="text-sm" id="entitiesInput">{{ policy.entities }}</span>
+                        <span class="text-sm">{{ policy.entities or '—' }}</span>
                         {% endif %}
                     </div>
                     <div class="fact">
@@ -612,9 +625,9 @@
 <!-- Tabs: Comments / Controls & Requirements / Audit Logs -->
 <div data-tabs>
     <div class="tabs" role="tablist" aria-label="Policy activity">
-        <button type="button" class="tab active" role="tab" data-tab="comments" id="tabComments"><i class="fas fa-comment" aria-hidden="true"></i> Comments <span class="count">{{ comments|length }}</span></button>
-        <button type="button" class="tab" role="tab" data-tab="controls" id="tabControls"><i class="fas fa-shield-halved" aria-hidden="true"></i> Controls &amp; requirements <span class="count">{{ linked_controls|length }}</span></button>
-        <button type="button" class="tab" role="tab" data-tab="audit" id="tabAudit"><i class="fas fa-clock-rotate-left" aria-hidden="true"></i> Audit logs</button>
+        <button type="button" class="tab active" role="tab" data-tab="comments" id="tabComments" aria-controls="commentsTab"><i class="fas fa-comment" aria-hidden="true"></i> Comments <span class="count">{{ comments|length }}</span></button>
+        <button type="button" class="tab" role="tab" data-tab="controls" id="tabControls" aria-controls="controlsTab"><i class="fas fa-shield-halved" aria-hidden="true"></i> Controls &amp; requirements <span class="count">{{ linked_controls|length }}</span></button>
+        <button type="button" class="tab" role="tab" data-tab="audit" id="tabAudit" aria-controls="auditTab"><i class="fas fa-clock-rotate-left" aria-hidden="true"></i> Audit logs</button>
     </div>
 
     <div class="tab-panel card" data-panel="comments" id="commentsTab" role="tabpanel" aria-labelledby="tabComments">
@@ -632,7 +645,7 @@
             <div class="comment">
                 <div class="comment-head">
                     <div class="comment-who">
-                        <div class="avatar avatar-sm" aria-hidden="true">{{ (c.user.name.split(' ')[0][0] ~ (c.user.name.split(' ')[-1][0] if ' ' in c.user.name else '')) if c.user else '?' }}</div>
+                        <div class="avatar avatar-sm" aria-hidden="true">{{ ((c.user.name[:1] ~ (c.user.name.split(' ')[-1][:1] if ' ' in c.user.name else ''))|upper or '?') if c.user else '?' }}</div>
                         <span class="font-semibold text-sm">{{ c.user.name if c.user else '-' }}</span>
                         <span class="text-sm text-muted">{{ c.created_at|timesince }}</span>
                     </div>
@@ -750,6 +763,32 @@
 {% block scripts %}
 <script>
 (function () {
+    const btn = document.getElementById('aiDraftBtn');
+    if (!btn) return;
+    const status = document.getElementById('aiDraftStatus');
+    const area = document.getElementById('policyContent');
+    btn.addEventListener('click', async function () {
+        if (area.value.trim() && !confirm('Replace the current content in the editor with an AI draft? Nothing is saved until you press Save.')) return;
+        btn.disabled = true;
+        status.textContent = 'Drafting… this can take a minute or two.';
+        try {
+            const r = await fetch("{{ url_for('policies.ai_draft_policy', policy_id=policy.id) }}", {
+                method: 'POST', credentials: 'same-origin',
+                headers: {'X-CSRFToken': area.form.querySelector('[name=csrf_token]').value}});
+            const d = await r.json();
+            if (!d.available) throw 0;
+            area.value = d.content;
+            status.textContent = 'AI draft inserted. Review and edit it, then Save.';
+        } catch (e) {
+            status.textContent = 'AI drafting is unavailable right now. You can still write the policy manually.';
+        } finally {
+            btn.disabled = false;
+        }
+    });
+})();
+</script>
+<script>
+(function () {
     const ALL_USERS = {{ users|map(attribute='name')|list|tojson }};
     const ALL_USER_IDS = {{ users|map(attribute='id')|list|tojson }};
     const CURRENT_ASSIGNEE_IDS = {{ policy.assignees|map(attribute='id')|list|tojson }};
@@ -788,7 +827,6 @@
     function on(id, evt, fn) { const el = document.getElementById(id); if (el) el.addEventListener(evt, fn); }
     on('editAssigneesBtn', 'click', showAssigneesModal);
     on('editApproversBtn', 'click', showApproversModal);
-    on('askAiBtn', 'click', function () { showToast('AI integration is pending.', 'info'); });
 
     document.querySelectorAll('[data-autosubmit]').forEach(function (el) {
         el.addEventListener('change', function () { el.form.submit(); });
