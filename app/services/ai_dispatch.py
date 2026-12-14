@@ -176,6 +176,25 @@ def _discover_free_models(base_url, password):
     return models
 
 
+def _vision_models(base_url, password, need):
+    """Active free `opencode` models whose input capabilities include everything in `need`
+    (e.g. {'image'} or {'image','pdf'}), largest context first. [] if the server can't be asked."""
+    if not (base_url and password):
+        return []
+    try:
+        found = []
+        for m in (_request(base_url, password, 'GET', '/api/model', timeout=DISCOVERY_TIMEOUT) or {}).get('data', []):
+            costs = m.get('cost') or []
+            costs = [costs] if isinstance(costs, dict) else costs
+            if (m.get('providerID') == 'opencode' and m.get('status') == 'active' and m.get('enabled') is not False
+                    and need <= set((m.get('capabilities') or {}).get('input') or [])
+                    and costs and not any((c.get('input') or 0) or (c.get('output') or 0) for c in costs)):
+                found.append((m['id'], (m.get('limit') or {}).get('context') or 0))
+        return [('opencode', mid) for mid, _ in sorted(found, key=lambda x: -x[1])]
+    except Exception:
+        return []
+
+
 def _default_models(base_url=None, password=None):
     """DEFAULT_FREE_MODELS reconciled with the live server: static order is preserved for
     entries the server still reports active, then any newly-added active free models are
@@ -367,16 +386,17 @@ def run_compliance_agent(prompt_text, parse_fn, log_tag='request', images=None):
     cfg = _config()
     candidates = _candidate_models(*cfg) if cfg else _candidate_models()
     if images:
-        # Image requests go to Cline direct on a vision model only: the pinned/default text
-        # models can't see images, and the free OpenCode models are entitlement-gated or too
-        # slow (verified live 2026-11-05). No CLINE_API_KEY -> no suggestion (fail open).
-        if not os.environ.get('CLINE_API_KEY'):
-            logger.warning('AI dispatch (%s): image review needs CLINE_API_KEY, skipping', log_tag)
+        # Image/PDF evidence: free OpenCode models that report image (and, for PDFs, pdf) input
+        # via /api/model, sent as file parts. Cline direct is only a last resort when a key exists.
+        need = {'image'} | ({'pdf'} if any(m == 'application/pdf' for m, _ in images) else set())
+        candidates = [(p, m, None) for p, m in _vision_models(*(cfg or (None, None)), need)]
+        if os.environ.get('CLINE_API_KEY'):
+            has_pdf = 'pdf' in need
+            candidates.append(('clinedirect', os.environ.get('CLINE_PDF_MODEL', DEFAULT_PDF_MODEL) if has_pdf
+                               else os.environ.get('CLINE_VISION_MODEL', DEFAULT_VISION_MODEL), None))
+        if not candidates:
+            logger.warning('AI dispatch (%s): no vision-capable model available, skipping', log_tag)
             return None
-        has_pdf = any(m == 'application/pdf' for m, _ in images)
-        model = (os.environ.get('CLINE_PDF_MODEL', DEFAULT_PDF_MODEL) if has_pdf
-                 else os.environ.get('CLINE_VISION_MODEL', DEFAULT_VISION_MODEL))
-        candidates = [('clinedirect', model, None)]
     needs_opencode_server = any(provider_id != 'clinedirect' for provider_id, _, _ in candidates)
 
     base_url = password = None
@@ -411,33 +431,31 @@ def run_compliance_agent(prompt_text, parse_fn, log_tag='request', images=None):
                 if provider_id == 'clinedirect':
                     full_text = _cline_complete(prompt_text, model_id, attempt_timeout, images)
                 else:
-                    session = _request(base_url, password, 'POST', '/api/session', {
-                        'location': {'directory': scratch_dir},
-                        'agent': AGENT_ID,
-                    })
-                    session_id = session['data']['id']
+                    # Legacy session API: the newer /api/session/*/prompt route silently ignores the
+                    # requested model (verified 2026-12-11 on 1.19.5 - always answered by
+                    # muse-ember), which made this fallback list a no-op. /session/*/message
+                    # honours it, replies synchronously and reports failures in info.error.
+                    session = _request(base_url, password, 'POST', '/session', {'title': 'migrc-ai'})
+                    session_id = session['id']
 
                     model_selector = {'providerID': provider_id, 'modelID': model_id}
                     if variant:
                         model_selector['variant'] = variant
-                    _request(base_url, password, 'POST', f'/api/session/{session_id}/prompt', {
-                        'prompt': {'text': prompt_text},
+                    reply = _request(base_url, password, 'POST', f'/session/{session_id}/message', {
+                        'agent': AGENT_ID,
                         'model': model_selector,
-                    })
-
-                    last = _wait_for_reply(base_url, password, session_id, time.monotonic() + attempt_timeout)
-                    if last is None:
-                        last_failure = f'{tag}: timed out waiting for a reply'
-                        logger.warning('AI dispatch (%s) timed out using model %s', log_tag, tag)
-                        continue
-                    if last.get('error'):
-                        last_failure = f'{tag}: {last["error"]}'
-                        logger.warning('AI dispatch (%s) agent errored using model %s: %s', log_tag, tag, last['error'])
-                        if any(sig in str(last['error']) for sig in AUTH_BLOCK_SIGNATURES):
+                        'parts': [{'type': 'text', 'text': prompt_text}] + [
+                            {'type': 'file', 'mime': mime, 'filename': 'evidence',
+                             'url': f'data:{mime};base64,{base64.b64encode(raw).decode()}'}
+                            for mime, raw in (images or [])],
+                    }, timeout=attempt_timeout)
+                    error = (reply.get('info') or {}).get('error')
+                    if error:
+                        last_failure = f'{tag}: {error}'
+                        logger.warning('AI dispatch (%s) agent errored using model %s: %s', log_tag, tag, error)
+                        if any(sig in str(error) for sig in AUTH_BLOCK_SIGNATURES):
                             auth_blocks += 1
                             if auth_blocks >= AUTH_BLOCK_LIMIT:
-                                # Account-wide gate (not a per-model outage): the remaining models
-                                # will fail identically, so fail fast instead of burning minutes.
                                 logger.warning('AI dispatch (%s): %d consecutive entitlement/sign-in '
                                                'errors - server is gating models account-wide, skipping '
                                                'remaining OpenCode models', log_tag, auth_blocks)
@@ -445,7 +463,7 @@ def run_compliance_agent(prompt_text, parse_fn, log_tag='request', images=None):
                         else:
                             auth_blocks = 0
                         continue
-                    full_text = '\n'.join(p['text'] for p in last.get('content', []) if p.get('type') == 'text')
+                    full_text = '\n'.join(p.get('text', '') for p in reply.get('parts', []) if p.get('type') == 'text')
 
                 parsed = parse_fn(full_text)
                 if not parsed:

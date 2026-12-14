@@ -97,21 +97,16 @@ def _fake_server(monkeypatch, replies):
     def fake_request(base_url, password, method, path, body=None, timeout=None):
         if method == 'GET' and path == '/api/model':
             raise OSError('no discovery in this test')
-        if method == 'POST' and path == '/api/session':
+        if method == 'POST' and path == '/session':
             state['n'] += 1
-            return {'data': {'id': f's{state["n"]}'}}
-        if method == 'POST' and path.endswith('/prompt'):
-            state['session_model'][path.split('/')[3]] = body['model']['modelID']
-            return None
-        if method == 'GET' and path.endswith('/message'):
-            model = state['session_model'][path.split('/')[3]]
-            text = replies[model]
-            msg = {'type': 'assistant', 'time': {'created': 1, 'completed': 2}}
+            return {'id': f's{state["n"]}'}
+        if method == 'POST' and path.endswith('/message'):
+            sid = path.split('/')[2]
+            state['session_model'][sid] = body['model']['modelID']
+            text = replies[body['model']['modelID']]
             if text is None:
-                msg['error'] = 'Model is unavailable'
-            else:
-                msg['content'] = [{'type': 'text', 'text': text}]
-            return {'data': [msg]}
+                return {'info': {'error': 'Model is unavailable'}, 'parts': []}
+            return {'info': {}, 'parts': [{'type': 'text', 'text': text}]}
         if method == 'DELETE':
             state['deleted'].append(path)
             return True
@@ -147,8 +142,8 @@ def test_dispatch_fails_fast_on_account_wide_entitlement_block(monkeypatch):
 
     def with_err(base_url, password, method, path, body=None, timeout=None):
         res = orig(base_url, password, method, path, body, timeout)
-        if method == 'GET' and path.endswith('/message'):
-            res['data'][0]['error'] = blocked
+        if method == 'POST' and path.endswith('/message'):
+            res['info']['error'] = blocked
         return res
     monkeypatch.setattr(ai_dispatch, '_request', with_err)
     assert ai_dispatch.run_compliance_agent('p', lambda t: t) is None
